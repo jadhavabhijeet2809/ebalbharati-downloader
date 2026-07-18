@@ -1,0 +1,20 @@
+# Dependency directories
+node_modules/
+jspm_packages/
+
+# Debug logs
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# Operating System files
+.DS_Store
+Thumbs.db
+
+# Output Catalog logs
+_catalog_list.json
+_download_list.csv
+
+# Download destination (if placed inside workspace)
+downloads/
+temp/
