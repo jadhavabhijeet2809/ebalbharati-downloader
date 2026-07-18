@@ -3,7 +3,7 @@ import path from 'path';
 import https from 'https';
 
 // Configuration
-const OUTPUT_DIR = 'D:\\Textbooks';
+const OUTPUT_DIR = 'D:\\Balbharati';
 const YEAR = '2026';
 // Checkboxes: Classes 5-12, Marathi & English mediums, Science/History/Geography/Civics/EnvStudies
 const FILTERS = '205 206 207 208 209 210 211 212 301 303 403 407 408 409 410';
@@ -31,6 +31,44 @@ function getFetchOptions(cookieHeader = '', method = 'GET', body = null) {
   };
 }
 
+// Helper: Download a file using https.get with agent (bypassing fetch's agent limitations)
+function downloadFile(url, destPath, agent) {
+  return new Promise((resolve, reject) => {
+    const fileStream = fs.createWriteStream(destPath);
+    
+    const request = https.get(url, { agent }, (res) => {
+      if (res.statusCode !== 200) {
+        fileStream.close();
+        fs.unlink(destPath, () => {});
+        reject(new Error(`HTTP ${res.statusCode}`));
+        return;
+      }
+
+      let receivedLength = 0;
+      res.on('data', (chunk) => {
+        fileStream.write(chunk);
+        receivedLength += chunk.length;
+      });
+
+      res.on('end', () => {
+        fileStream.end();
+        resolve(receivedLength);
+      });
+    });
+
+    request.on('error', (err) => {
+      fileStream.close();
+      fs.unlink(destPath, () => {});
+      reject(err);
+    });
+
+    request.setTimeout(60000, () => {
+      request.destroy();
+      reject(new Error('Request timed out'));
+    });
+  });
+}
+
 // Helper: Parse form tokens (__VIEWSTATE, etc.) using clean Regex
 function extractTokens(html) {
   const vsMatch = html.match(/id="__VIEWSTATE"\s+value="([^"]*)"/);
@@ -49,18 +87,18 @@ function parseBooks(html) {
   const books = [];
   // Split HTML into blocks of class='bookDetails1'
   const blocks = html.split(/class=['"]?bookDetails1['"]?/i);
-  
+
   // Skip first block as it is header junk
   for (let i = 1; i < blocks.length; i++) {
     const block = blocks[i];
     const pdfMatch = block.match(/SaveToDisk\("([^"]+)"\s*,\s*"([^"]+)"\)/);
     const titleMatch = block.match(/class=divbooknm\s+title=['"]([^'"]+)['"]/i);
-    
+
     if (pdfMatch && titleMatch) {
       const pdfUrl = pdfMatch[1];
       const bookId = pdfMatch[2].replace('.pdf', '');
       const title = titleMatch[1].replace(/\s+/g, ' ').trim();
-      
+
       books.push({
         bookId,
         title,
@@ -79,7 +117,7 @@ async function main() {
   console.log('\x1b[36m==============================================\x1b[0m');
   console.log('\x1b[36m\x1b[1m  eBalbharati Textbook Downloader (Native JS) \x1b[0m');
   console.log('\x1b[36m==============================================\x1b[0m');
-  
+
   if (!fs.existsSync(OUTPUT_DIR)) {
     fs.mkdirSync(OUTPUT_DIR, { recursive: true });
   }
@@ -87,20 +125,20 @@ async function main() {
   // 1. Initial connect
   console.log('\n\x1b[33m[1/4] Connecting to state library...\x1b[0m');
   const baseUri = 'https://books.ebalbharati.in/';
-  
+
   const response = await fetch(baseUri, getFetchOptions());
   if (!response.ok) throw new Error(`HTTP connection failed: ${response.status}`);
-  
+
   const html = await response.text();
   const cookies = response.headers.getSetCookie();
   const cookieHeader = cookies.map(c => c.split(';')[0]).join('; ');
-  
+
   let tokens = extractTokens(html);
   console.log('      Connected. Tokens generated successfully.'.green || '      Connected. Tokens generated successfully.');
 
   // 2. Submit Filter Postback
   console.log('\n\x1b[33m[2/4] Submitting filter parameters...\x1b[0m');
-  
+
   const filterPayload = new URLSearchParams({
     '__VIEWSTATE': tokens.viewstate,
     '__VIEWSTATEGENERATOR': tokens.viewstateGenerator,
@@ -114,15 +152,15 @@ async function main() {
 
   const filterRes = await fetch(baseUri, getFetchOptions(cookieHeader, 'POST', filterPayload.toString()));
   const filterHtml = await filterRes.text();
-  
+
   let booksList = parseBooks(filterHtml);
-  
+
   // Extract pagination info
   const pageMatch = filterHtml.match(/id="lblNoOfPages"[^>]*>\s*(\d+)/i);
   const totalPages = pageMatch ? parseInt(pageMatch[1]) : 1;
   const countMatch = filterHtml.match(/id="lblBox"[^>]*>\s*(\d+)/i);
   const totalCount = countMatch ? parseInt(countMatch[1]) : 0;
-  
+
   console.log(`      Found ${totalCount} matching books across ${totalPages} pages.`.green || `      Found ${totalCount} matching books across ${totalPages} pages.`);
 
   // 3. Paginate remaining pages
@@ -132,9 +170,9 @@ async function main() {
 
   for (let page = 2; page <= totalPages; page++) {
     process.stdout.write(`      Parsing page ${page}/${totalPages}...\r`);
-    
+
     tokens = extractTokens(currentHtml);
-    
+
     const pagePayload = new URLSearchParams({
       '__VIEWSTATE': tokens.viewstate,
       '__VIEWSTATEGENERATOR': tokens.viewstateGenerator,
@@ -145,26 +183,26 @@ async function main() {
       'txtyear': YEAR,
       'txtSelected': FILTERS
     });
-    
+
     const pageRes = await fetch(baseUri, getFetchOptions(cookieHeader, 'POST', pagePayload.toString()));
     const pageHtml = await pageRes.text();
     currentHtml = pageHtml;
-    
+
     const pageBooks = parseBooks(pageHtml);
     pageBooks.forEach(pb => {
       if (!allBooks.some(ab => ab.bookId === pb.bookId)) {
         allBooks.push(pb);
       }
     });
-    
+
     await new Promise(r => setTimeout(r, 400));
   }
-  
+
   console.log(`      Metadata parsed for ${allBooks.length} books.`.green || `      Metadata parsed for ${allBooks.length} books.`);
 
   // 4. Download PDFs sequentially
   console.log('\n\x1b[33m[4/4] Commencing sequential downloads...\x1b[0m');
-  
+
   let successCount = 0;
   let skipCount = 0;
   let failCount = 0;
@@ -175,7 +213,7 @@ async function main() {
       .replace(/[\\/:*?"<>|]/g, '_')
       .replace(/\s+/g, ' ')
       .trim();
-      
+
     const fileName = `${safeTitle} [${book.bookId}].pdf`;
     const filePath = path.join(OUTPUT_DIR, fileName);
 
@@ -188,21 +226,8 @@ async function main() {
 
     try {
       process.stdout.write(`  [${i + 1}/${allBooks.length}] Downloading: ${safeTitle}... `);
-      
-      const res = await fetch(book.pdfUrl, { agent });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      
-      const fileStream = fs.createWriteStream(filePath);
-      const reader = res.body.getReader();
-      
-      let receivedLength = 0;
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        fileStream.write(value);
-        receivedLength += value.length;
-      }
-      fileStream.end();
+
+      const receivedLength = await downloadFile(book.pdfUrl, filePath, agent);
 
       successCount++;
       console.log(`\x1b[32mOK\x1b[0m (${toMB(receivedLength)} MB)`);
@@ -213,7 +238,7 @@ async function main() {
         fs.unlinkSync(filePath);
       }
     }
-    
+
     await new Promise(r => setTimeout(r, 300));
   }
 
